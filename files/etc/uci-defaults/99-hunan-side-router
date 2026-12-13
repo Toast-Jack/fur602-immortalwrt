@@ -1,0 +1,56 @@
+#!/bin/sh
+# 湖南單臂旁路由首次開機預設設定（中國聯通 華為 V175 + K155-11 FTTR 環境）
+# 注意：插於華為 V175 嘅 LAN 口 → FUR-602 嘅 LAN 口（WAN 留空）
+
+uci -q set system.@system[0].hostname='FUR602-Hunan'
+uci -q set system.@system[0].timezone='CST-8'
+uci -q set system.@system[0].zonename='Asia/Shanghai'
+
+# 單臂旁路由固定 IP（若湖南華為 V175 唔係 192.168.1.1，開機後喺 LuCI 改 ipaddr/gateway 即可）
+uci -q set network.lan.proto='static'
+uci -q set network.lan.ipaddr='192.168.1.254'
+uci -q set network.lan.netmask='255.255.255.0'
+uci -q set network.lan.gateway='192.168.1.1'
+uci -q del network.lan.dns
+uci -q add_list network.lan.dns='223.5.5.5'
+uci -q add_list network.lan.dns='119.29.29.29'
+
+# 關閉 DHCP 伺服器，避免與華為 V175 FTTR 主路由衝突
+uci -q set dhcp.lan.ignore='1'
+uci -q set dhcp.lan.dhcpv6='disabled'
+uci -q set dhcp.lan.ra='disabled'
+
+# 開啟 LAN 區域動態偽裝 (NAT Masquerade)，確保旁路由回程流量正常
+idx=0
+while uci -q get firewall.@zone[$idx] >/dev/null 2>&1; do
+	if [ "$(uci -q get firewall.@zone[$idx].name)" = "lan" ]; then
+		uci -q set firewall.@zone[$idx].masq='1'
+		uci -q set firewall.@zone[$idx].mtu_fix='1'
+	fi
+	idx=$((idx + 1))
+done
+
+# 關閉全部 Wi-Fi（避免與湖南 FTTR 主從光貓無線訊號互相干擾）
+i=0
+while uci -q get wireless.@wifi-device[$i] >/dev/null 2>&1; do
+	uci -q set wireless.@wifi-device[$i].disabled='1'
+	i=$((i + 1))
+done
+j=0
+while uci -q get wireless.@wifi-iface[$j] >/dev/null 2>&1; do
+	uci -q set wireless.@wifi-iface[$j].disabled='1'
+	j=$((j + 1))
+done
+
+# 預置 WIN-Main-PC SSH 公鑰，方便刷機後免密碼連線
+mkdir -p /etc/dropbear
+PUBKEY='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHMjsJNVwlNySFkBZ5CHL++f6m+G7L7fU64fgPoEJFQq win-main-pc'
+grep -qF "$PUBKEY" /etc/dropbear/authorized_keys 2>/dev/null || echo "$PUBKEY" >> /etc/dropbear/authorized_keys
+chmod 600 /etc/dropbear/authorized_keys
+
+uci -q commit system
+uci -q commit network
+uci -q commit dhcp
+uci -q commit firewall
+uci -q commit wireless
+exit 0
